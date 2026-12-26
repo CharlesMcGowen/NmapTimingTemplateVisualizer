@@ -17,6 +17,7 @@ Thumbs.db
 
 # Ignore all markdown files
 *.md
+!README.md
 
 # SpiderFoot source repository
 osint_tool/sources/
