@@ -1,0 +1,65 @@
+name: Validate
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Check JavaScript syntax and HTML local asset references
+        run: |
+          python - <<'PY'
+          import os, pathlib, subprocess, tempfile
+          from html.parser import HTMLParser
+          from urllib.parse import unquote, urlparse
+
+          root = pathlib.Path(".")
+          js_files = sorted(p for p in root.rglob("*.js") if ".git" not in p.parts)
+          for p in js_files:
+              r = subprocess.run(["node", "--check", str(p)], capture_output=True, text=True)
+              if r.returncode != 0:
+                  raise SystemExit(f"JS syntax error in {p}:\n{r.stderr}")
+
+          class AssetParser(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.refs = []
+              def handle_starttag(self, tag, attrs):
+                  ad = dict(attrs)
+                  if tag == "script" and ad.get("src"):
+                      self.refs.append(ad["src"])
+                  elif tag == "link" and ad.get("href"):
+                      rel = (ad.get("rel") or "").lower()
+                      if "stylesheet" in rel or "icon" in rel:
+                          self.refs.append(ad["href"])
+                  elif tag == "img" and ad.get("src"):
+                      self.refs.append(ad["src"])
+
+          missing = []
+          html_files = sorted(p for p in root.rglob("*.html") if ".git" not in p.parts)
+          for p in html_files:
+              parser = AssetParser()
+              parser.feed(p.read_text(encoding="utf-8", errors="replace"))
+              for ref in parser.refs:
+                  if ref.startswith(("http://", "https://", "//", "data:", "mailto:", "#", "javascript:")):
+                      continue
+                  path_part = unquote(urlparse(ref).path)
+                  if not path_part:
+                      continue
+                  target = (root / path_part.lstrip("/")) if path_part.startswith("/") else (p.parent / path_part)
+                  if not target.exists():
+                      missing.append((str(p), ref))
+          if missing:
+              raise SystemExit(f"Missing local assets: {missing}")
+          print(f"Checked {len(js_files)} JS files and {len(html_files)} HTML files.")
+          PY
